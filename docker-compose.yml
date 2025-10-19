@@ -1,0 +1,85 @@
+version: '3.9'
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rxlog}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rxlog}
+      POSTGRES_DB: ${POSTGRES_DB:-rxlog}
+    ports:
+      - "5432:5432"
+    volumes:
+      - rxlog_pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rxlog} -d ${POSTGRES_DB:-rxlog}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  sizerules-service:
+    build: ./services/sizerules-service
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rxlog}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rxlog}
+      POSTGRES_DB: ${POSTGRES_DB:-rxlog}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      PORT: 4003
+    depends_on:
+      db:
+        condition: service_healthy
+
+  barcodes-service:
+    build: ./services/barcodes-service
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rxlog}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rxlog}
+      POSTGRES_DB: ${POSTGRES_DB:-rxlog}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      SIZERULES_SERVICE_URL: http://sizerules-service:4003
+      PORT: 4002
+    depends_on:
+      db:
+        condition: service_healthy
+      sizerules-service:
+        condition: service_started
+
+  books-service:
+    build: ./services/books-service
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rxlog}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rxlog}
+      POSTGRES_DB: ${POSTGRES_DB:-rxlog}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      BARCODES_SERVICE_URL: http://barcodes-service:4002
+      SIZERULES_SERVICE_URL: http://sizerules-service:4003
+      PORT: 4001
+    depends_on:
+      db:
+        condition: service_healthy
+      barcodes-service:
+        condition: service_started
+      sizerules-service:
+        condition: service_started
+
+  api-gateway:
+    build: ./services/api-gateway
+    environment:
+      PORT: ${GATEWAY_PORT:-3000}
+      BOOKS_SERVICE_URL: http://books-service:4001
+      BARCODES_SERVICE_URL: http://barcodes-service:4002
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+    ports:
+      - "3000:3000"
+    depends_on:
+      books-service:
+        condition: service_started
+      barcodes-service:
+        condition: service_started
+
+volumes:
+  rxlog_pgdata:
